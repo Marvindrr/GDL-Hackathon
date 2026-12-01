@@ -726,16 +726,24 @@ def obtener_ultimo_frame(camara_id):
 # CONEXIÓN A FUENTES DE VIDEO
 # ============================================================
 
+
 def abrir_stream(fuente):
     """
     Abre una cámara local o una fuente de video RTSP/HTTP.
+
+    Configura los tiempos de espera durante la apertura para evitar
+    que la lectura del stream quede bloqueada indefinidamente.
     """
 
     fuente = normalizar_fuente_video(fuente)
 
-    print(f"[STREAM] Fuente normalizada: {fuente}")
+    # Evitamos imprimir la URL completa porque puede contener credenciales.
+    print("[STREAM] Fuente de video normalizada.")
 
-    if isinstance(fuente, int):
+    # Seleccionamos los backends según el tipo de fuente.
+    es_camara_local = isinstance(fuente, int)
+
+    if es_camara_local:
         backends = [
             cv2.CAP_DSHOW,
             cv2.CAP_MSMF,
@@ -747,39 +755,60 @@ def abrir_stream(fuente):
             cv2.CAP_ANY
         ]
 
-    cap = None
+    # Estos parámetros deben enviarse al constructor de VideoCapture.
+    parametros_apertura = [
+        cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 10000,
+        cv2.CAP_PROP_READ_TIMEOUT_MSEC, 10000
+    ]
 
     for backend in backends:
 
+        cap = None
+
         print(f"[STREAM] Probando backend: {backend}")
 
-        cap = cv2.VideoCapture(fuente, backend)
-
         try:
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 10000)
-            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 10000)
+            # Las cámaras locales no utilizan los parámetros de timeout RTSP.
+            if es_camara_local:
+                cap = cv2.VideoCapture(fuente, backend)
+            else:
+                cap = cv2.VideoCapture(
+                    fuente,
+                    backend,
+                    parametros_apertura
+                )
 
-        except Exception:
-            pass
+            # Comprobamos que la conexión se haya abierto correctamente.
+            if cap is not None and cap.isOpened():
 
-        if cap is not None and cap.isOpened():
+                print(
+                    f"[STREAM] Fuente abierta con backend: {backend}"
+                )
 
+                # Reducimos el buffer para evitar acumular frames antiguos.
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+                # Solicitamos una resolución de captura de 800x450.
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 800)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 450)
+
+                return cap
+
+        except Exception as error:
+            # Registramos el tipo de error sin exponer la URL de la cámara.
             print(
-                f"[STREAM] Fuente abierta con backend: {backend}"
+                f"[STREAM] Error con backend {backend}: "
+                f"{type(error).__name__}"
             )
 
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 800)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 450)
-
-            return cap
-
+        # Liberamos cualquier captura que no haya podido abrirse.
         if cap is not None:
             cap.release()
 
-    print(f"[STREAM] No se pudo abrir la fuente: {fuente}")
+    print("[STREAM] No se pudo abrir la fuente de video.")
 
     return None
+
 
 
 # ============================================================
@@ -829,71 +858,136 @@ def frame_a_mjpeg(frame):
     )
 
 
+
 def generar_mjpeg(fuente, camara):
     """
     Transmite video MJPEG con detecciones YOLO superpuestas.
 
-    La inferencia se ejecuta únicamente cuando transcurre
-    el intervalo configurado para la cámara.
+    Si la cámara pierde conexión, libera la captura e intenta
+    abrir nuevamente la fuente de video.
 
-    Entre inferencias se reutilizan las últimas detecciones
-    para evitar ejecutar el modelo en cada frame.
+    El bloque finally garantiza la liberación de la captura
+    cuando el cliente cierra la conexión.
     """
 
-    print(f"[STREAM] Intentando abrir fuente: {fuente}")
-
-    cap = abrir_stream(fuente)
-
-    # Si falla la conexión, mantiene el endpoint disponible
-    # mostrando una imagen informativa.
-    if cap is None or not cap.isOpened():
-
-        print(f"[STREAM] No se pudo abrir la fuente: {fuente}")
-
-        if cap is not None:
-            cap.release()
-
-        frame_error = crear_frame_error(
-            "No se pudo abrir la camara"
-        )
-
-        while True:
-            paquete = frame_a_mjpeg(frame_error)
-
-            if paquete:
-                yield paquete
-
-            time.sleep(1)
-
-    print("[STREAM] Fuente abierta correctamente.")
+    # La captura comienza vacía y se abre dentro del ciclo.
+    cap = None
 
     # Recupera la configuración de inferencia de esta cámara.
     clases_permitidas, confianza, intervalo = (
         obtener_configuracion_inferencia(camara)
     )
 
-    print(
-        f"[YOLO] Clases: {sorted(clases_permitidas) if clases_permitidas else 'Todas'}"
-    )
-    print(f"[YOLO] Confianza mínima: {confianza}")
-    print(f"[YOLO] Intervalo de inferencia: {intervalo}s")
+    print("[STREAM] Iniciando generador MJPEG.")
 
-    # Estado local de inferencia para esta conexión de video.
+    # Estado de inferencia para esta conexión.
     ultima_inferencia = 0.0
     detecciones_actuales = []
+
+    # Controla los errores consecutivos al leer frames.
+    fallos_consecutivos = 0
+    max_fallos_consecutivos = 3
 
     try:
         while True:
 
-            # Obtiene un frame nuevo desde la cámara.
-            ret, frame = cap.read()
+            # ------------------------------------------------
+            # APERTURA Y RECONEXIÓN DE LA CÁMARA
+            # ------------------------------------------------
+
+            if cap is None or not cap.isOpened():
+
+                # Libera una captura anterior si todavía existe.
+                if cap is not None:
+                    cap.release()
+                    cap = None
+
+                print("[STREAM] Intentando conectar con la cámara.")
+
+                try:
+                    cap = abrir_stream(fuente)
+
+                except Exception as error:
+                    print(
+                        "[STREAM] Error abriendo la cámara: "
+                        f"{type(error).__name__}"
+                    )
+
+                    cap = None
+
+                # Si no se pudo conectar, muestra el error
+                # y vuelve a intentar después de una pausa.
+                if cap is None or not cap.isOpened():
+
+                    if cap is not None:
+                        cap.release()
+                        cap = None
+
+                    frame_error = crear_frame_error(
+                        "Sin senal de camara. Reintentando..."
+                    )
+
+                    paquete = frame_a_mjpeg(frame_error)
+
+                    if paquete:
+                        yield paquete
+
+                    time.sleep(2)
+
+                    continue
+
+                print("[STREAM] Cámara conectada correctamente.")
+
+                # Reinicia el estado de inferencia después
+                # de recuperar la conexión.
+                ultima_inferencia = 0.0
+                detecciones_actuales = []
+                fallos_consecutivos = 0
+
+            # ------------------------------------------------
+            # LECTURA DEL FRAME
+            # ------------------------------------------------
+
+            try:
+                ret, frame = cap.read()
+
+            except Exception as error:
+                print(
+                    "[STREAM] Error leyendo frame: "
+                    f"{type(error).__name__}"
+                )
+
+                ret, frame = False, None
+
+            # ------------------------------------------------
+            # DETECCIÓN DE PÉRDIDA DE SEÑAL
+            # ------------------------------------------------
 
             if not ret or frame is None:
 
-                print("[STREAM] No se pudo leer frame.")
+                fallos_consecutivos += 1
 
+                # Espera algunos intentos antes de declarar
+                # que la conexión necesita ser reconstruida.
+                if fallos_consecutivos < max_fallos_consecutivos:
+                    time.sleep(0.1)
+                    continue
+
+                print(
+                    "[STREAM] Se perdió la señal. "
+                    "Liberando captura para reconectar."
+                )
+
+                # Cierra la conexión RTSP defectuosa.
+                cap.release()
+                cap = None
+
+                # Descarta las detecciones del stream anterior.
+                detecciones_actuales = []
+
+                # Informa al frontend que estamos reconectando.
                 frame_error = crear_frame_error(
-                    "Sin senal de camara"
+                    "Sin senal de camara. Reconectando..."
                 )
 
                 paquete = frame_a_mjpeg(frame_error)
@@ -901,15 +995,27 @@ def generar_mjpeg(fuente, camara):
                 if paquete:
                     yield paquete
 
-                time.sleep(0.2)
+                # Evita realizar intentos de conexión demasiado seguidos.
+                time.sleep(1.5)
+
                 continue
 
-            # Normaliza la resolución antes de inferir.
+            # Si recibimos un frame correctamente, reiniciamos
+            # el contador de errores consecutivos.
+            fallos_consecutivos = 0
+
+            # ------------------------------------------------
+            # PREPARACIÓN DEL FRAME
+            # ------------------------------------------------
+
             frame = cv2.resize(frame, (800, 450))
 
             ahora = time.monotonic()
 
-            # Ejecuta YOLO solamente cuando corresponde.
+            # ------------------------------------------------
+            # INFERENCIA YOLO
+            # ------------------------------------------------
+
             if ahora - ultima_inferencia >= intervalo:
 
                 ultima_inferencia = ahora
@@ -926,23 +1032,44 @@ def generar_mjpeg(fuente, camara):
                         f"{len(detecciones_actuales)}"
                     )
 
-            # Dibuja las últimas detecciones sobre el frame actual.
+            # Dibuja las últimas detecciones sobre el frame.
             frame = dibujar_detecciones(
                 frame,
                 detecciones_actuales
             )
 
-            # Codifica y transmite el frame.
+            # ------------------------------------------------
+            # CODIFICACIÓN Y ENVÍO MJPEG
+            # ------------------------------------------------
+
             paquete = frame_a_mjpeg(frame)
 
             if paquete:
                 yield paquete
 
-    finally:
-        # Libera la conexión al cerrar el stream.
-        print("[STREAM] Cerrando captura.")
+    except GeneratorExit:
+        # El servidor cerró el generador porque el cliente
+        # dejó de consumir el stream.
+        print("[STREAM] El cliente cerró la conexión.")
 
-        cap.release()
+        raise
+
+    except OSError as error:
+        # Puede ocurrir cuando el navegador cierra la conexión
+        # mientras el servidor intenta enviar un frame.
+        print(
+            "[STREAM] Conexión de salida cerrada: "
+            f"{type(error).__name__}"
+        )
+
+    finally:
+        # Libera la cámara tanto al detener el stream
+        # como cuando ocurre un error durante la transmisión.
+        if cap is not None:
+            cap.release()
+            cap = None
+
+        print("[STREAM] Captura liberada y generador cerrado.")
 
 
 # ============================================================
@@ -972,5 +1099,16 @@ def stream_vivo(camara_id):
 
     return Response(
         generar_mjpeg(fuente, camara),
-        mimetype="multipart/x-mixed-replace; boundary=frame"
+
+        # Define el formato MJPEG que consume el elemento img.
+        content_type="multipart/x-mixed-replace; boundary=frame",
+
+        # Evita que intermediarios almacenen o acumulen los frames.
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "X-Accel-Buffering": "no"
+        }
     )
+

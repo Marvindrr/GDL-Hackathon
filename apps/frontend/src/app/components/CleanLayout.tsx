@@ -1,3 +1,5 @@
+import { AnalyticsView } from "./AnalyticsView";
+import { ReportsView } from "./ReportsView";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API_ROUTES } from "../config/api";
 import { SecurityMap } from "../features/mapa/components/SecurityMap";
@@ -440,7 +442,9 @@ export function CleanLayout() {
           </div>
         </header>
 
-        <div className="flex-1 min-h-0 grid grid-cols-2 gap-8 p-8 overflow-y-auto overflow-x-hidden">
+        {activeSection === "graficas" && <AnalyticsView />}
+        {activeSection === "reportes" && <ReportsView />}
+        <div className={`flex-1 min-h-0 grid-cols-2 gap-8 p-8 overflow-y-auto overflow-x-hidden ${activeSection === "graficas" || activeSection === "reportes" ? "hidden" : "grid"}`}>
           <div className="min-h-[820px] grid grid-rows-[520px_280px] gap-6">
             <div className="min-h-0 flex-1 bg-slate-900 rounded-2xl overflow-hidden relative shadow-2xl border border-slate-800">
               <SecurityMap
@@ -698,7 +702,7 @@ export function CleanLayout() {
                   <img
                     src={streamUrl}
                     alt="Stream en vivo"
-                    className="size-full object-cover"
+                    className="size-full object-contain bg-black"
                   />
                 ) : (
                   <div className="size-full flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">

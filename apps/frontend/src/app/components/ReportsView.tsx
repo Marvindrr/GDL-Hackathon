@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, FileText, Plus, Search, ShieldCheck } from "lucide-react";
-import { obtenerReportes, generarReporte, descargarReporte, type ReportList } from "../services/estadisticas-reportes.service";
+import { obtenerReportes, generarReporte, descargarReporte, revisarReporte, historialReporte, type ReportList, type Report, type EstadoRevision, type RevisionInforme } from "../services/estadisticas-reportes.service";
 
-const statusStyle: Record<string, string> = { Listo: "bg-emerald-500/10 text-emerald-400" };
+const statusStyle: Record<string, string> = {
+  "Pendiente de revisión": "bg-amber-500/10 text-amber-300",
+  Aprobado: "bg-emerald-500/10 text-emerald-400",
+  "Requiere correcciones": "bg-rose-500/10 text-rose-300",
+};
 const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 export function ReportsView() {
   const [query, setQuery] = useState("");
@@ -15,6 +19,29 @@ export function ReportsView() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState<Report | null>(null);
+  const [clave, setClave] = useState("");
+  const [nota, setNota] = useState("");
+  const [historial, setHistorial] = useState<RevisionInforme[] | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const abrirRevision = (report: Report) => {
+    setSelected(report); setClave(""); setNota(""); setHistorial(null); setReviewError("");
+  };
+  const operarRevision = async (estado?: EstadoRevision) => {
+    if (!selected || reviewBusy || !clave.trim()) return;
+    setReviewBusy(true); setReviewError("");
+    try {
+      if (estado) {
+        const actual = await revisarReporte(selected.id, estado, nota, selected.version_revision, clave.trim());
+        setSelected(actual); setNota(""); setHistorial(null); setRevision(n => n+1);
+        setMessage(`Revisión del informe ${actual.id} guardada.`);
+      } else {
+        setHistorial((await historialReporte(selected.id, clave.trim())).historial);
+      }
+    } catch (e) { setReviewError(e instanceof Error ? e.message : "Error de revisión"); }
+    finally { setReviewBusy(false); setClave(""); }
+  };
   const reports = data?.reportes ?? [];
   const diferenciaMensual = data?.mes_anterior != null ? data.este_mes - data.mes_anterior : null;
   const comparacionMensual = diferenciaMensual == null
@@ -105,7 +132,9 @@ export function ReportsView() {
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 text-xs outline-none focus:border-cyan-400"
                 >
                   <option>Todos</option>
-                  <option>Listo</option>
+                  <option>Pendiente de revisión</option>
+                  <option>Aprobado</option>
+                  <option>Requiere correcciones</option>
                   
                 </select>
 
@@ -137,6 +166,7 @@ export function ReportsView() {
                         >
                           <Download className="h-3.5 w-3.5" />
                         </button>
+                        <button disabled={reviewBusy} onClick={() => abrirRevision(report)} className="mt-2 text-cyan-300 hover:underline disabled:opacity-50" aria-label={`Revisar informe ${report.id}`}>Revisar</button>
                       </td>
                     </tr>
                   ))}
@@ -151,6 +181,36 @@ export function ReportsView() {
           </article>
 
           <aside className="space-y-4">
+            {selected && (
+              <article className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-semibold">Revisión · #{selected.id}</h4>
+                  <button disabled={reviewBusy} onClick={() => { setSelected(null); setClave(""); setNota(""); setHistorial(null); }} className="text-xs text-slate-400">Cerrar</button>
+                </div>
+                <p className="text-xs text-slate-400">{selected.name} · {selected.status}</p>
+                <p className="text-xs text-slate-500">Acceso local mediante clave compartida. No sustituye una firma ni una identidad de usuario.</p>
+                <label className="block text-xs text-slate-400">Clave de revisión
+                  <input type="password" autoComplete="off" value={clave} disabled={reviewBusy} onChange={e => setClave(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" />
+                </label>
+                {selected.estado_revision !== "aprobado" && <label className="block text-xs text-slate-400">Observaciones (obligatorias para correcciones y reapertura)
+                  <textarea rows={3} maxLength={2000} value={nota} disabled={reviewBusy} onChange={e => setNota(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" />
+                </label>}
+                {reviewError && <p role="alert" className="text-xs text-rose-400">{reviewError}</p>}
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {selected.estado_revision === "pendiente" && <>
+                    <button disabled={reviewBusy || !clave.trim()} onClick={() => operarRevision("aprobado")} className="rounded-lg bg-emerald-700 px-3 py-2 disabled:opacity-40">Aprobar</button>
+                    <button disabled={reviewBusy || !clave.trim() || !nota.trim()} onClick={() => operarRevision("correcciones")} className="rounded-lg bg-amber-700 px-3 py-2 disabled:opacity-40">Solicitar correcciones</button>
+                  </>}
+                  {selected.estado_revision === "correcciones" && <button disabled={reviewBusy || !clave.trim() || !nota.trim()} onClick={() => operarRevision("pendiente")} className="rounded-lg bg-indigo-700 px-3 py-2 disabled:opacity-40">Reabrir revisión</button>}
+                  <button disabled={reviewBusy || !clave.trim()} onClick={() => operarRevision()} className="rounded-lg border border-slate-700 px-3 py-2 disabled:opacity-40">Ver historial</button>
+                </div>
+                {selected.estado_revision === "correcciones" && <p className="text-xs text-slate-500">Reabrir no altera el PDF ni sus datos. Para corregir el contenido, genera un nuevo informe.</p>}
+                {historial && <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {!historial.length && <p className="text-xs text-slate-500">Sin revisiones registradas.</p>}
+                  {historial.map(h => <div key={h.id} className="rounded border border-slate-800 p-2 text-xs text-slate-400"><strong>{h.estado_anterior} → {h.estado_nuevo}</strong><p>{new Date(h.fecha).toLocaleString()} · {h.revisor}</p>{h.observaciones && <p className="whitespace-pre-wrap break-words">{h.observaciones}</p>}</div>)}
+                </div>}
+              </article>
+            )}
             <article id="quick-report" className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
               <h4 className="font-semibold">Generación rápida</h4>
               <p className="mt-1 text-xs text-slate-500">Crea un informe del intervalo seleccionado</p>

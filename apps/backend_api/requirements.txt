@@ -17,3 +17,4 @@ requests==2.32.3
 # Motor de inferencia YOLO para detección de objetos
 ultralytics-opencv-headless==8.4.208
 
+reportlab==4.4.0

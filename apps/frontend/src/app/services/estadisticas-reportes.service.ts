@@ -5,7 +5,9 @@ export interface Analytics {
   riskData: {name: string; value: number; color: string}[];
   zones: {id: number; name: string; value: number; width: string}[];
 }
-export interface Report {id: number; name: string; type: string; period: string; status: string; author: string; initials: string; created_at: string}
+export type EstadoRevision = 'pendiente' | 'aprobado' | 'correcciones';
+export interface Report {id: number; name: string; type: string; period: string; status: string; author: string; initials: string; created_at: string; estado_revision: EstadoRevision; version_revision: number}
+export interface RevisionInforme {id: number; estado_anterior: string; estado_nuevo: string; observaciones: string; revisor: string; fecha: string}
 export interface ReportList {
   reportes: Report[];
   total: number;
@@ -26,6 +28,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const obtenerEstadisticas = (dias: string, signal?: AbortSignal) => request<Analytics>(`/api/estadisticas/resumen?dias=${encodeURIComponent(dias)}`, {signal});
 export const obtenerReportes = (signal?: AbortSignal) => request<ReportList>('/api/reportes', {signal});
 export const generarReporte = (tipo: string, desde: string, hasta: string) => request<Report>('/api/reportes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tipo, desde, hasta})});
+export const revisarReporte = (id: number, estado: EstadoRevision, observaciones: string, version: number, clave: string) => request<Report>(`/api/reportes/${id}/revision`, {method: 'PATCH', headers: {'Content-Type': 'application/json', 'X-Review-Key': clave}, body: JSON.stringify({estado, observaciones, version})});
+export const historialReporte = (id: number, clave: string) => request<{historial: RevisionInforme[]}>(`/api/reportes/${id}/revision`, {headers: {'X-Review-Key': clave}, cache: 'no-store'});
 export async function descargarReporte(id: number) {
   const response = await fetch(`/api/reportes/${id}/pdf`);
   if (!response.ok) throw new Error(`No se pudo descargar el PDF (HTTP ${response.status}).`);

@@ -6,6 +6,8 @@ from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from app.infrastructure.db.session import SessionLocal
 from app.infrastructure.db.models import InformeOperativo
+from app.infrastructure.db.models.informe_models import RevisionInforme
+from app.services.revision_informes_service import ESTADOS, TRANSICIONES, autorizacion, validar_revision
 from app.services.estadisticas_service import resumen
 
 bp = Blueprint('estadisticas_reportes', __name__, url_prefix='/api')
@@ -47,7 +49,7 @@ def estadisticas():
 
 
 def serializar(r):
-    return {'id': r.id, 'name': r.tipo, 'type': r.tipo, 'period': f'{r.desde.isoformat()} — {r.hasta.isoformat()}', 'status': 'Listo', 'author': 'Sistema', 'initials': 'SI', 'created_at': r.created_at.isoformat()}
+    return {'id': r.id, 'name': r.tipo, 'type': r.tipo, 'period': f'{r.desde.isoformat()} — {r.hasta.isoformat()}', 'status': ESTADOS[r.estado_revision], 'estado_revision': r.estado_revision, 'version_revision': r.version_revision, 'author': 'Sistema', 'initials': 'SI', 'created_at': r.created_at.isoformat()}
 
 
 @bp.get('/reportes')
@@ -72,7 +74,8 @@ def listar():
         return jsonify(
             reportes=[serializar(r) for r in rows], total=q.count(),
             este_mes=mes, mes_anterior=anterior,
-            pendientes_revision=None, programados=None,
+            pendientes_revision=q.filter(InformeOperativo.estado_revision == 'pendiente').count(),
+            programados=None,
             cumplimiento_documental_pct=None,
         )
 
@@ -92,6 +95,53 @@ def generar():
         db.commit()
         db.refresh(r)
         return jsonify(serializar(r)), 201
+
+
+def _permiso_revision():
+    codigo = autorizacion(request.headers.get('X-Review-Key', ''))
+    if codigo != 200:
+        mensaje = 'Revisión local no configurada.' if codigo == 503 else 'Clave de revisión incorrecta.'
+        return jsonify(error=mensaje), codigo
+    return None
+
+
+@bp.get('/reportes/<int:id>/revision')
+def historial_revision(id):
+    permiso = _permiso_revision()
+    if permiso is not None:
+        return permiso
+    with SessionLocal() as db:
+        r = db.get(InformeOperativo, id)
+        if r is None:
+            return jsonify(error='Informe no encontrado.'), 404
+        historial = db.query(RevisionInforme).filter_by(informe_id=id).order_by(RevisionInforme.id.desc()).all()
+        return jsonify(historial=[{
+            'id': h.id, 'estado_anterior': ESTADOS[h.estado_anterior],
+            'estado_nuevo': ESTADOS[h.estado_nuevo], 'observaciones': h.observaciones,
+            'revisor': h.revisor, 'fecha': h.fecha.isoformat(),
+        } for h in historial])
+
+
+@bp.patch('/reportes/<int:id>/revision')
+def revisar(id):
+    permiso = _permiso_revision()
+    if permiso is not None:
+        return permiso
+    estado, nota, version = validar_revision(request.get_json(silent=True))
+    with SessionLocal() as db:
+        # Bloqueo y versión evitan sobrescribir una revisión concurrente.
+        r = db.query(InformeOperativo).filter_by(id=id).with_for_update().one_or_none()
+        if r is None:
+            return jsonify(error='Informe no encontrado.'), 404
+        if r.version_revision != version or estado not in TRANSICIONES[r.estado_revision]:
+            return jsonify(error='Estado o versión desactualizados. Actualiza la biblioteca.'), 409
+        db.add(RevisionInforme(informe_id=id, estado_anterior=r.estado_revision,
+            estado_nuevo=estado, observaciones=nota, revisor='Clave local compartida'))
+        r.estado_revision = estado
+        r.version_revision += 1
+        db.commit()
+        db.refresh(r)
+        return jsonify(serializar(r))
 
 
 @bp.get('/reportes/<int:id>/pdf')

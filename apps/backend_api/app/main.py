@@ -30,6 +30,8 @@ REACT_BUILD_DIR = Path(__file__).resolve().parents[2] / "frontend_web" / "static
 def nuevo_frontend(path=""):
     return send_from_directory(REACT_BUILD_DIR, "index.html")
 
+from app.api.routes.estadisticas_reportes_routes import bp as estadisticas_reportes_bp
+app.register_blueprint(estadisticas_reportes_bp)
 app.register_blueprint(camaras_bp)
 app.register_blueprint(mapa_bp)
 

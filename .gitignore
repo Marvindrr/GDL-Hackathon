@@ -21,3 +21,4 @@ ia/*.html
 # OS
 .DS_Store
 Thumbs.db
+/apps/backend_api/.simpd-review-key
