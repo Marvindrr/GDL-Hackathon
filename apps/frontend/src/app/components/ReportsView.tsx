@@ -159,14 +159,29 @@ export function ReportsView() {
                       <td className="px-4 py-4"><span className={`rounded-md px-2 py-1 text-[10px] font-semibold ${statusStyle[report.status]}`}>{report.status}</span></td>
                       <td className="px-4 py-4"><span className="flex items-center gap-2 text-slate-400"><i className="grid h-7 w-7 place-items-center rounded-full bg-slate-800 text-[9px] not-italic">{report.initials}</i>{report.author}</span></td>
                       <td className="px-4 py-4">
-                        <button
-                          onClick={() => download(report.id)}
-                          className="grid h-8 w-8 place-items-center rounded-lg border border-slate-700 text-slate-400 hover:border-cyan-500/50 hover:text-cyan-300"
-                          aria-label={`Descargar ${report.name}`}
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </button>
-                        <button disabled={reviewBusy} onClick={() => abrirRevision(report)} className="mt-2 text-cyan-300 hover:underline disabled:opacity-50" aria-label={`Revisar informe ${report.id}`}>Revisar</button>
+                        <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => download(report.id)}
+                            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-slate-700 text-slate-400 transition-colors hover:border-cyan-500/50 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                            aria-label={`Descargar ${report.name}`}
+                            title="Descargar PDF"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewBusy}
+                            onClick={() => abrirRevision(report)}
+                            aria-expanded={selected?.id === report.id}
+                            aria-controls={selected?.id === report.id ? "report-review-panel" : undefined}
+                            aria-label={`${report.estado_revision === "aprobado" ? "Ver revisión del" : "Revisar"} informe ${report.id}`}
+                            className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:cursor-not-allowed disabled:opacity-50 ${selected?.id === report.id ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200" : "border-cyan-500/30 bg-cyan-500/10 text-cyan-300 hover:border-cyan-400/60 hover:bg-cyan-500/20 hover:text-cyan-100"}`}
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            {report.estado_revision === "aprobado" ? "Ver revisión" : "Revisar"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -182,7 +197,7 @@ export function ReportsView() {
 
           <aside className="space-y-4">
             {selected && (
-              <article className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
+              <article id="report-review-panel" className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="font-semibold">Revisión · #{selected.id}</h4>
                   <button disabled={reviewBusy} onClick={() => { setSelected(null); setClave(""); setNota(""); setHistorial(null); }} className="text-xs text-slate-400">Cerrar</button>
