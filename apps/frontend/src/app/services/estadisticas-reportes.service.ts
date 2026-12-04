@@ -16,6 +16,7 @@ export interface ReportList {
   pendientes_revision?: number | null;
   programados?: number | null;
   cumplimiento_documental_pct?: number | null;
+  proxima_ejecucion?: string | null;        //Fecha de la proxima generacion automatica
 }
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -37,3 +38,72 @@ export async function descargarReporte(id: number) {
   const a = document.createElement('a'); a.href = url; a.download = `SIMPD-${id}.pdf`; a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+// Frecuencias admitidas por el backend.
+export type FrecuenciaReporte = "diaria" | "semanal";
+
+// Estructura de una programación recibida desde Flask.
+export interface ProgramacionReporte {
+  id: number;
+  tipo: string;
+  frecuencia: FrecuenciaReporte;
+  hora: string;
+  activa: boolean;
+  proxima_ejecucion: string;
+  ultima_ejecucion: string | null;
+}
+
+// Datos necesarios para crear una programación.
+export interface NuevaProgramacion {
+  tipo: string;
+  frecuencia: FrecuenciaReporte;
+  hora: string;
+}
+
+// Obtener todas las programaciones.
+export const obtenerProgramaciones = (
+  signal?: AbortSignal
+) =>
+  request<{ programaciones: ProgramacionReporte[] }>(
+    "/api/reportes/programaciones",
+    { signal }
+  );
+
+// Crear una programación utilizando la autorización local.
+export const crearProgramacion = (
+  datos: NuevaProgramacion,
+  clave: string
+) =>
+  request<ProgramacionReporte>(
+    "/api/reportes/programaciones",
+    {
+      method: "POST",
+
+      headers: {
+        "Content-Type": "application/json",
+        "X-Review-Key": clave,
+      },
+
+      body: JSON.stringify(datos),
+    }
+  );
+
+// Activar o pausar una programación existente.
+export const cambiarEstadoProgramacion = (
+  id: number,
+  activa: boolean,
+  clave: string
+) =>
+  request<ProgramacionReporte>(
+    `/api/reportes/programaciones/${id}`,
+    {
+      method: "PATCH",
+
+      headers: {
+        "Content-Type": "application/json",
+        "X-Review-Key": clave,
+      },
+
+      body: JSON.stringify({ activa }),
+    }
+  );

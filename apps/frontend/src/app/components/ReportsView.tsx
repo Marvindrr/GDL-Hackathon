@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, FileText, Plus, Search, ShieldCheck } from "lucide-react";
 import { obtenerReportes, generarReporte, descargarReporte, revisarReporte, historialReporte, type ReportList, type Report, type EstadoRevision, type RevisionInforme } from "../services/estadisticas-reportes.service";
+import { ProgramacionReportes } from "./ProgramacionReportes";
 
 const statusStyle: Record<string, string> = {
   "Pendiente de revisión": "bg-amber-500/10 text-amber-300",
@@ -91,7 +92,23 @@ export function ReportsView() {
           {[
             ["REPORTES ESTE MES", data?.este_mes ?? "—", comparacionMensual],
             ["PENDIENTES DE REVISIÓN", data?.pendientes_revision ?? "—", data?.pendientes_revision == null ? "Flujo de revisión no configurado" : "Informes pendientes"],
-            ["PROGRAMADOS", data?.programados ?? "—", data?.programados == null ? "Programación no configurada" : "Informes programados"],
+            [
+              "PROGRAMADOS",
+
+              // Número de programaciones activas.
+              data?.programados ?? "—",
+
+              // Mostrar la próxima ejecución en horario local.
+              data?.proxima_ejecucion
+                ? `Próxima: ${new Date(
+                    data.proxima_ejecucion
+                  ).toLocaleString("es-MX", {
+                    timeZone: "America/Mexico_City",
+                    dateStyle: "short",
+                    timeStyle: "short",
+                  })}`
+                : "Sin ejecuciones pendientes",
+            ],
           ].map(([label, value, detail]) => (
             <div key={label} className="p-5">
               <span className="text-[10px] font-semibold tracking-wider text-slate-500">{label}</span>
@@ -251,6 +268,10 @@ export function ReportsView() {
                 </button>
               </div>
             </article>
+            {/* Módulo independiente de programación automática. */}
+            <ProgramacionReportes
+              onChange={() => setRevision(n => n + 1)}
+            />
             <article className="rounded-xl border border-cyan-500/20 bg-gradient-to-br from-cyan-500/10 to-indigo-500/10 p-5">
               <div className="flex items-center gap-2 text-cyan-300"><ShieldCheck className="h-4 w-4" /><span className="text-[10px] font-semibold tracking-wider">REGISTRO DE INFORMES</span></div>
               <p className="mt-3 text-xs leading-relaxed text-slate-400">Cada informe conserva los datos agregados del momento de generación. Sin firma digital ni evidencia visual adjunta.</p>

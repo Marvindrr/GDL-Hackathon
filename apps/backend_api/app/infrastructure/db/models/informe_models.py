@@ -1,7 +1,8 @@
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Boolean, Time, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.infrastructure.db.base import Base
+
 
 
 class InformeOperativo(Base):
@@ -26,3 +27,71 @@ class RevisionInforme(Base):
     observaciones = mapped_column(Text, nullable=False)
     revisor = mapped_column(String(80), nullable=False)
     fecha = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class ProgramacionInforme(Base):
+    """
+    Almacena la configuración de los informes automáticos.
+
+    Una programación puede generar múltiples informes
+    a lo largo del tiempo.
+    """
+
+    __tablename__ = "programaciones_informe"
+
+    __table_args__ = (
+        CheckConstraint(
+            "frecuencia IN ('diaria', 'semanal')",
+            name="ck_programacion_frecuencia",
+        ),
+    )
+
+    # Identificador único de la programación.
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+    )
+
+    # Tipo de informe que se genera de manera automáticamente.
+    tipo = mapped_column(
+        String(80),
+        nullable=False,
+    )
+
+    # Frecuencia: diaria o semanal.
+    frecuencia = mapped_column(
+        String(20),
+        nullable=False,
+    )
+
+    # Hora local seleccionada por el usuario.
+    hora = mapped_column(
+        Time,
+        nullable=False,
+    )
+
+    # Permite pausar una programación sin eliminarla.
+    activa = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+
+    # Fecha y hora de la próxima generación.
+    proxima_ejecucion = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+
+    # Última ejecución completada correctamente.
+    ultima_ejecucion = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    # Fecha de creación de la programación.
+    created_at = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )

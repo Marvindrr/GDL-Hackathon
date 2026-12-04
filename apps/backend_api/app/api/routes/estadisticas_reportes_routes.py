@@ -9,6 +9,15 @@ from app.infrastructure.db.models import InformeOperativo
 from app.infrastructure.db.models.informe_models import RevisionInforme
 from app.services.revision_informes_service import ESTADOS, TRANSICIONES, autorizacion, validar_revision
 from app.services.estadisticas_service import resumen
+from app.infrastructure.db.models.informe_models import (
+    ProgramacionInforme,
+)
+
+from app.services.programacion_informes_service import (
+    validar_programacion,
+    calcular_proxima_ejecucion,
+    serializar_programacion,
+)
 
 bp = Blueprint('estadisticas_reportes', __name__, url_prefix='/api')
 TIPOS = ('Resumen ejecutivo', 'Eventos por zona')
@@ -69,13 +78,38 @@ def listar():
             InformeOperativo.created_at < inicio_mes,
         ).count()
         rows = q.order_by(InformeOperativo.id.desc()).limit(200).all()
+
+        # Consultar únicamente las programaciones activas.
+        programaciones_activas = (
+            db.query(ProgramacionInforme)
+            .filter(ProgramacionInforme.activa.is_(True))
+        )
+
+        # Número real de programaciones habilitadas.
+        total_programados = programaciones_activas.count()
+
+        # Obtener la próxima programación que se ejecutará.
+        proxima = (
+            programaciones_activas
+            .order_by(ProgramacionInforme.proxima_ejecucion)
+            .first()
+        )
+
         # Estos indicadores requieren flujos de revisión, programación y
         # criterios de cumplimiento que aún no existen en el módulo.
         return jsonify(
             reportes=[serializar(r) for r in rows], total=q.count(),
             este_mes=mes, mes_anterior=anterior,
             pendientes_revision=q.filter(InformeOperativo.estado_revision == 'pendiente').count(),
-            programados=None,
+            # Indicador mostrado en el frontend.
+            programados=total_programados,
+
+            # Próxima fecha de generación automática.
+            proxima_ejecucion=(
+                proxima.proxima_ejecucion.isoformat()
+                if proxima
+                else None
+            ),
             cumplimiento_documental_pct=None,
         )
 
@@ -173,3 +207,130 @@ def pdf(id):
         SimpleDocTemplate(buf, pagesize=letter).build(story)
         buf.seek(0)
         return send_file(buf, mimetype='application/pdf', as_attachment=True, download_name=f'SIMPD-{id}.pdf')
+
+@bp.get("/reportes/programaciones")
+def listar_programaciones():
+    """
+    Devuelve las programaciones existentes.
+
+    Incluye las activas y las pausadas.
+    """
+
+    with SessionLocal() as db:
+
+        programaciones = (
+            db.query(ProgramacionInforme)
+            .order_by(ProgramacionInforme.id.desc())
+            .all()
+        )
+
+        return jsonify(
+            programaciones=[
+                serializar_programacion(p)
+                for p in programaciones
+            ]
+        )
+
+@bp.post("/reportes/programaciones")
+def crear_programacion():
+    """
+    Registra una nueva programación automática.
+
+    Reutiliza la autorización local del módulo
+    de revisión documental.
+    """
+
+    permiso = _permiso_revision()
+
+    if permiso is not None:
+        return permiso
+
+    data = request.get_json(silent=True)
+
+    tipo, frecuencia, hora = validar_programacion(data)
+
+    with SessionLocal() as db:
+
+        programacion = ProgramacionInforme(
+
+            tipo=tipo,
+
+            frecuencia=frecuencia,
+
+            hora=hora,
+
+            activa=True,
+
+            proxima_ejecucion=calcular_proxima_ejecucion(
+                frecuencia,
+                hora,
+            ),
+        )
+
+        db.add(programacion)
+        db.commit()
+        db.refresh(programacion)
+
+        return jsonify(
+            serializar_programacion(programacion)
+        ), 201
+
+@bp.patch("/reportes/programaciones/<int:id>")
+def actualizar_programacion(id):
+    """
+    Permite activar o pausar una programación.
+
+    Los informes generados anteriormente se conservan.
+    """
+
+    permiso = _permiso_revision()
+
+    if permiso is not None:
+        return permiso
+
+    data = request.get_json(silent=True)
+
+    if (
+        not isinstance(data, dict)
+        or type(data.get("activa")) is not bool
+    ):
+        raise ValueError(
+            "El campo activa debe ser true o false."
+        )
+
+    with SessionLocal() as db:
+
+        # Bloquear el registro mientras se actualiza.
+        programacion = (
+            db.query(ProgramacionInforme)
+            .filter_by(id=id)
+            .with_for_update()
+            .one_or_none()
+        )
+
+        if programacion is None:
+            return jsonify(
+                error="Programación no encontrada."
+            ), 404
+
+        nuevo_estado = data["activa"]
+
+        # Al reactivar una programación pausada,
+        # calcular una nueva fecha futura.
+        if nuevo_estado and not programacion.activa:
+
+            programacion.proxima_ejecucion = (
+                calcular_proxima_ejecucion(
+                    programacion.frecuencia,
+                    programacion.hora,
+                )
+            )
+
+        programacion.activa = nuevo_estado
+
+        db.commit()
+        db.refresh(programacion)
+
+        return jsonify(
+            serializar_programacion(programacion)
+        )   
