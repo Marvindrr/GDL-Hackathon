@@ -145,30 +145,81 @@ FUENTES_INICIALES = [
 
 
 def seed_fuentes():
+    """
+    Registra las fuentes iniciales de SIMPD.
+
+    Conserva el estado y la descripción del SESNSP
+    cuando esta fuente ya existe, debido a que su
+    activación se administra mediante el ETL histórico.
+    """
+
+    # Abrir conexión con PostgreSQL.
     db = SessionLocal()
 
     try:
+
+        # Recorrer las fuentes predeterminadas.
         for item in FUENTES_INICIALES:
+
+            # Buscar si la fuente ya está registrada.
             existente = (
+
                 db.query(FuenteDatos)
-                .filter(FuenteDatos.nombre == item["nombre"])
+
+                .filter(
+
+                    FuenteDatos.nombre
+                    == item["nombre"]
+
+                )
+
                 .first()
+
             )
 
             if existente:
-                existente.tipo = item["tipo"]
-                existente.descripcion = item["descripcion"]
-                existente.activa = item["activa"]
-            else:
-                db.add(FuenteDatos(**item))
 
+                # Actualizar el tipo de fuente.
+                existente.tipo = item["tipo"]
+
+                # La fuente SESNSP se administra mediante el importador histórico.
+                # No sobrescribir su descripción ni su estado de activación.
+                if existente.nombre != "SESNSP":
+
+                    existente.descripcion = (
+                        item["descripcion"]
+                    )
+
+                    existente.activa = item["activa"]
+
+            else:
+
+                # Crear la fuente si todavía no existe.
+                db.add(
+                    FuenteDatos(**item)
+                )
+
+        # Confirmar los cambios.
         db.commit()
-        print("Seed fuentes_datos completado.")
-    except Exception as e:
+
+        print(
+            "Seed fuentes_datos completado."
+        )
+
+    except Exception as error:
+
+        # Revertir cambios si ocurre un error.
         db.rollback()
-        print(f"Error en seed_fuentes: {e}")
+
+        print(
+            f"Error en seed_fuentes: {error}"
+        )
+
         raise
+
     finally:
+
+        # Cerrar la conexión.
         db.close()
 
 
