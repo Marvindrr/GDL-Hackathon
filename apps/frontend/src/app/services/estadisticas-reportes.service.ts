@@ -8,15 +8,18 @@ export interface Analytics {
 export type EstadoRevision = 'pendiente' | 'aprobado' | 'correcciones';
 export interface Report {id: number; name: string; type: string; period: string; status: string; author: string; initials: string; created_at: string; estado_revision: EstadoRevision; version_revision: number}
 export interface RevisionInforme {id: number; estado_anterior: string; estado_nuevo: string; observaciones: string; revisor: string; fecha: string}
+// Estructura de la respuesta GET /api/reportes.
 export interface ReportList {
-  reportes: Report[];
-  total: number;
-  este_mes: number;
-  mes_anterior?: number;
-  pendientes_revision?: number | null;
-  programados?: number | null;
-  cumplimiento_documental_pct?: number | null;
-  proxima_ejecucion?: string | null;        //Fecha de la proxima generacion automatica
+  reportes: Report[];                                         //Bilbioteca de informes.
+  total: number;                                             //Total historico de reportes.
+  este_mes: number;                                         //Informes generados durante el mes actual.
+  mes_anterior?: number;                                   //Informes generados el mes anterior.
+  pendientes_revision?: number | null;                    //Cantidad de informes pendientes de revision.
+  programados?: number | null;                           //Cantidad de programaciones pendientes
+  proxima_ejecucion?: string | null;                    //Fecha y hora de la proxima ejecusion
+  aprobados_mes?: number;                              //Cantidad de informes aprovados este mes
+  cumplimiento_documental_pct?: number | null;        //porcentaje del cumplimiento documental
+
 }
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);

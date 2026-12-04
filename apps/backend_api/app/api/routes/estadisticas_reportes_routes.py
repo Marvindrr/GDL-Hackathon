@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from app.infrastructure.db.session import SessionLocal
 from app.infrastructure.db.models import InformeOperativo
-from app.infrastructure.db.models.informe_models import RevisionInforme
+from app.infrastructure.db.models.informe_models import RevisionInforme, ProgramacionInforme
 from app.services.revision_informes_service import ESTADOS, TRANSICIONES, autorizacion, validar_revision
 from app.services.estadisticas_service import resumen
 from app.infrastructure.db.models.informe_models import (
@@ -62,55 +62,172 @@ def serializar(r):
 
 
 @bp.get('/reportes')
+@bp.get("/reportes")
 def listar():
-    with SessionLocal() as db:
-        q = db.query(InformeOperativo)
-        hoy = db.query(func.current_date()).scalar()
-        inicio_mes = hoy.replace(day=1)
-        inicio_anterior = (inicio_mes - timedelta(days=1)).replace(day=1)
-        inicio_siguiente = (inicio_mes + timedelta(days=32)).replace(day=1)
-        mes = q.filter(
-            InformeOperativo.created_at >= inicio_mes,
-            InformeOperativo.created_at < inicio_siguiente,
-        ).count()
-        anterior = q.filter(
-            InformeOperativo.created_at >= inicio_anterior,
-            InformeOperativo.created_at < inicio_mes,
-        ).count()
-        rows = q.order_by(InformeOperativo.id.desc()).limit(200).all()
+    """
+    Consulta la biblioteca de informes operativos
+    y calcula los cuatro indicadores principales
+    del módulo de reportes.
+    """
 
-        # Consultar únicamente las programaciones activas.
-        programaciones_activas = (
-            db.query(ProgramacionInforme)
-            .filter(ProgramacionInforme.activa.is_(True))
+    with SessionLocal() as db:
+
+        # Consulta base sobre los informes almacenados.
+        q = db.query(InformeOperativo)
+
+        # Obtener la fecha actual desde PostgreSQL.
+        hoy = db.query(func.current_date()).scalar()
+
+        # DEFINIR LOS PERIODOS MENSUALES
+        # =============================================
+
+        # Primer día del mes actual.
+        inicio_mes = hoy.replace(day=1)
+
+        # Primer día del mes anterior.
+        inicio_anterior = (
+            inicio_mes - timedelta(days=1)
+        ).replace(day=1)
+
+        # Primer día del siguiente mes.
+        inicio_siguiente = (
+            inicio_mes + timedelta(days=32)
+        ).replace(day=1)
+
+
+        #             INFORMES DEL MES
+        # =============================================
+
+        # Obtener en una sola consulta:
+        #  Total de informes del mes.
+        #  Total de informes aprobados del mes.
+
+        mes, aprobados_mes = (
+            q.with_entities(
+
+                func.count(InformeOperativo.id),
+
+                func.count(
+                    InformeOperativo.id
+                ).filter(
+                    InformeOperativo.estado_revision
+                    == "aprobado"
+                ),
+
+            )
+            .filter(
+                InformeOperativo.created_at >= inicio_mes,
+                InformeOperativo.created_at < inicio_siguiente,
+            )
+            .one()
         )
 
-        # Número real de programaciones habilitadas.
-        total_programados = programaciones_activas.count()
+        # Consultar informes del mes anterior.
+        anterior = (
+            q.filter(
+                InformeOperativo.created_at >= inicio_anterior,
+                InformeOperativo.created_at < inicio_mes,
+            )
+            .count()
+        )
 
-        # Obtener la próxima programación que se ejecutará.
+        #        PENDIENTES DE REVISIÓN
+        # =============================================
+
+        pendientes_revision = (
+            q.filter(
+                InformeOperativo.estado_revision
+                == "pendiente"
+            )
+            .count()
+        )
+
+        #           REPORTES PROGRAMADOS
+        # =============================================
+        # Consulta de programaciones activas.
+        programaciones_activas = (
+            db.query(ProgramacionInforme)
+            .filter(
+                ProgramacionInforme.activa.is_(True)
+            )
+        )
+
+        # Contar programaciones habilitadas.
+        total_programados = (
+            programaciones_activas.count()
+        )
+
+        # Identificar la próxima ejecución.
         proxima = (
             programaciones_activas
-            .order_by(ProgramacionInforme.proxima_ejecucion)
+            .order_by(
+                ProgramacionInforme.proxima_ejecucion
+            )
             .first()
         )
 
-        # Estos indicadores requieren flujos de revisión, programación y
-        # criterios de cumplimiento que aún no existen en el módulo.
+
+        #           CUMPLIMIENTO DOCUMENTAL
+        # =============================================
+        # Fórmula:
+        # Informes aprobados / Informes generados * 100
+        cumplimiento_documental = (
+            round(
+                (aprobados_mes / mes) * 100,
+                1,
+            )
+            if mes > 0
+            else None
+        )
+
+
+        # CONSULTAR BIBLIOTECA
+        # Limitar la cantidad de registros enviados
+        # para evitar cargar toda la base de datos.
+        rows = (
+            q.order_by(
+                InformeOperativo.id.desc()
+            )
+            .limit(200)
+            .all()
+        )
+
+
+        # RESPUESTA HTTP
         return jsonify(
-            reportes=[serializar(r) for r in rows], total=q.count(),
-            este_mes=mes, mes_anterior=anterior,
-            pendientes_revision=q.filter(InformeOperativo.estado_revision == 'pendiente').count(),
-            # Indicador mostrado en el frontend.
+
+            # Biblioteca de informes.
+            reportes=[
+                serializar(r)
+                for r in rows
+            ],
+
+            # Total histórico de informes.
+            total=q.count(),
+
+            # Indicador 1.
+            este_mes=mes,
+            mes_anterior=anterior,
+
+            # Indicador 2.
+            pendientes_revision=pendientes_revision,
+
+            # Indicador 3.
             programados=total_programados,
 
-            # Próxima fecha de generación automática.
             proxima_ejecucion=(
                 proxima.proxima_ejecucion.isoformat()
                 if proxima
                 else None
             ),
-            cumplimiento_documental_pct=None,
+
+            # Indicador 4.
+            aprobados_mes=aprobados_mes,
+
+            cumplimiento_documental_pct=(
+                cumplimiento_documental
+            ),
+
         )
 
 
