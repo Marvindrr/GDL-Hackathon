@@ -393,12 +393,60 @@ export function SecurityMap({
                 }}
               >
                 <Popup>
-                  <div style={{ minWidth: 160 }}>
-                    <strong>{zona.nombre}</strong>
-                    <br />
-                    Riesgo detectado: <strong>{zona.riesgo}%</strong>
-                    <br />
-                    Nivel: <strong>{textoNivelRiesgo(zona.riesgo)}</strong>
+                  <div className="space-y-1">
+
+                    {/* Nombre registrado en PostgreSQL. */}
+                    <strong>
+                      {zona.nombre}
+                    </strong>
+
+                    {/* Municipio asociado a la colonia. */}
+                    <div>
+                      Municipio: {zona.municipio}
+                    </div>
+
+                    {/* Mostrar el indicador como una escala
+                        de 0 a 100, no como probabilidad. */}
+                    <div>
+
+                      Riesgo base:{" "}
+
+                      <strong>
+                        {zona.riesgo}/100
+                      </strong>
+
+                    </div>
+
+                    {/* Mantener la clasificación visual existente. */}
+                    <div>
+
+                      Nivel base:{" "}
+
+                      <strong>
+                        {textoNivelRiesgo(zona.riesgo)}
+                      </strong>
+
+                    </div>
+
+                    {/* Identificar la fuente consultada. */}
+                    <div>
+
+                      Fuente: {zona.fuente_datos}
+
+                    </div>
+
+                    {/* Aclarar las limitaciones del indicador. */}
+                    {!zona.riesgo_verificado && (
+
+                      <small className="block text-amber-700">
+
+                        Indicador no verificado.
+                        No representa el riesgo real actual.
+
+                      </small>
+
+                    )}
+
                   </div>
                 </Popup>
               </Circle>
@@ -417,13 +465,62 @@ export function SecurityMap({
                 }}
               >
                 <Popup>
-                  <div style={{ minWidth: 160 }}>
-                    <strong>{zona.nombre}</strong>
-                    <br />
-                    Riesgo detectado: <strong>{zona.riesgo}%</strong>
-                    <br />
-                    Nivel: <strong>{textoNivelRiesgo(zona.riesgo)}</strong>
+                  <div className="space-y-1">
+
+                    {/* Nombre registrado en PostgreSQL. */}
+                    <strong>
+                      {zona.nombre}
+                    </strong>
+
+                    {/* Municipio asociado a la colonia. */}
+                    <div>
+                      Municipio: {zona.municipio}
+                    </div>
+
+                    {/* Mostrar el indicador como una escala
+                        de 0 a 100, no como probabilidad. */}
+                    <div>
+
+                      Riesgo base:{" "}
+
+                      <strong>
+                        {zona.riesgo}/100
+                      </strong>
+
+                    </div>
+
+                    {/* Mantener la clasificación visual existente. */}
+                    <div>
+
+                      Nivel base:{" "}
+
+                      <strong>
+                        {textoNivelRiesgo(zona.riesgo)}
+                      </strong>
+
+                    </div>
+
+                    {/* Identificar la fuente consultada. */}
+                    <div>
+
+                      Fuente: {zona.fuente_datos}
+
+                    </div>
+
+                    {/* Aclarar las limitaciones del indicador. */}
+                    {!zona.riesgo_verificado && (
+
+                      <small className="block text-amber-700">
+
+                        Indicador no verificado.
+                        No representa el riesgo real actual.
+
+                      </small>
+
+                    )}
+
                   </div>
+
                 </Popup>
               </CircleMarker>
             </Fragment>

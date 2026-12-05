@@ -2,62 +2,189 @@
 # puntos de escape y resúmenes relacionados al mapa.
 # No debe contener lógica de entrenamiento, generación de HTML o apertura de navegador.
 
-import json
-import os
-from pathlib import Path
+# Funciones matemáticas para validar coordenadas.
+import math
 
+# Herramientas para realizar consultas SQL y PostGIS.
+from sqlalchemy import func, select
+
+# Administrador de sesiones de PostgreSQL.
+from app.infrastructure.db.session import SessionLocal
+
+# Modelos geográficos de SIMPD.
+from app.infrastructure.db.models.geo_models import (
+    Municipio,
+    Zona,
+)
+
+# Catálogo existente de puntos de escape.
 from app.data.mapa_demo_data import PUNTOS_ESCAPE
-from app.services.route_geo_utils import obtener_punto_escape_mas_cercano
 
-
-def obtener_archivo_colonias() -> Path:
-    """
-    Localiza el catálogo de colonias.
-    En Docker utiliza DATA_DIR=/workspace/data.
-    """
-    candidatos = []
-
-    data_dir = os.getenv("DATA_DIR")
-    if data_dir:
-        candidatos.append(
-            Path(data_dir) / "geo" / "colonias_gdl.json"
-        )
-
-    project_root = os.getenv("PROJECT_ROOT")
-    if project_root:
-        candidatos.append(
-            Path(project_root) / "data" / "geo" / "colonias_gdl.json"
-        )
-
-    # Fallback para ejecución local.
-    for parent in Path(__file__).resolve().parents:
-        candidatos.append(
-            parent / "data" / "geo" / "colonias_gdl.json"
-        )
-
-    for ruta in candidatos:
-        if ruta.is_file():
-            return ruta
-
-    raise FileNotFoundError(
-        "No se encontró data/geo/colonias_gdl.json. "
-        f"Rutas revisadas: {candidatos}"
-    )
-
+# Función auxiliar utilizada por el módulo de mapa.
+from app.services.route_geo_utils import (
+    obtener_punto_escape_mas_cercano,
+)
 
 def cargar_colonias():
     """
-    Carga las 285 colonias y sus datos de riesgo.
+    Consulta las colonias de Guadalajara almacenadas
+    en PostgreSQL mediante SQLAlchemy y PostGIS.
+
+    Conserva la estructura utilizada anteriormente
+    por el catálogo JSON para mantener compatibilidad
+    con las funciones existentes del mapa.
+
+    Los valores de riesgo_base son indicadores
+    previamente almacenados, no mediciones oficiales
+    del riesgo actual de una colonia.
     """
-    ruta = obtener_archivo_colonias()
 
-    with ruta.open("r", encoding="utf-8") as archivo:
-        colonias = json.load(archivo)
+    # Abrir una sesión de base de datos.
+    # Al finalizar el bloque with, SQLAlchemy cerrará automáticamente la sesión.
+    with SessionLocal() as db:
 
-    if not isinstance(colonias, list):
-        raise ValueError("El catálogo de colonias debe ser una lista.")
+        # Seleccionar exclusivamente los campos
+        # necesarios para representar las colonias.
+        consulta = (
+            select(
 
-    return colonias
+                # Identificador real de PostgreSQL.
+                Zona.id_zona,
+
+                # Nombre registrado de la colonia.
+                Zona.nombre.label("nombre_colonia"),
+
+                # Municipio asociado.
+                Municipio.id_municipio,
+                Municipio.nombre.label("municipio"),
+
+                # Obtener longitud mediante PostGIS.
+                func.ST_X(
+                    Zona.centro
+                ).label("longitud"),
+
+                # Obtener latitud mediante PostGIS.
+                func.ST_Y(
+                    Zona.centro
+                ).label("latitud"),
+
+                # Indicador base almacenado.
+                Zona.riesgo_base.label("riesgo"),
+
+            )
+
+            .select_from(Zona)
+
+            # Relacionar la colonia con su municipio.
+            .join(
+                Municipio,
+                Zona.id_municipio
+                == Municipio.id_municipio,
+            )
+
+            # Conservar la cobertura actual del mapa.
+            .where(
+                Zona.tipo == "colonia",
+                Municipio.nombre == "Guadalajara",
+                Municipio.estado == "Jalisco",
+            )
+
+            # Mantener un orden estable.
+            .order_by(Zona.id_zona)
+        )
+
+        # Ejecutar una sola consulta SQL.
+        registros = db.execute(
+            consulta
+        ).mappings().all()
+
+        colonias = []
+
+        # Convertir cada resultado de PostgreSQL en un diccionario compatible con el mapa.
+        for registro in registros:
+
+            id_zona = registro["id_zona"]
+
+            nombre = registro["nombre_colonia"]
+
+            # Comprobar que exista un centro geográfico.
+            if (
+                registro["longitud"] is None
+                or registro["latitud"] is None
+            ):
+
+                raise ValueError(
+                    f"La zona {id_zona} no tiene "
+                    "coordenadas válidas."
+                )
+
+            # Convertir tipos numéricos de PostgreSQL a tipos nativos de Python.
+            longitud = float(
+                registro["longitud"]
+            )
+
+            latitud = float(
+                registro["latitud"]
+            )
+
+            riesgo = float(
+                registro["riesgo"]
+            )
+
+            # Validar coordenadas geográficas.
+            if not (
+                math.isfinite(latitud)
+                and math.isfinite(longitud)
+                and -90 <= latitud <= 90
+                and -180 <= longitud <= 180
+            ):
+
+                raise ValueError(
+                    f"Coordenadas inválidas "
+                    f"para la zona {id_zona}."
+                )
+
+            # Validar el indicador almacenado.
+            if not (
+                math.isfinite(riesgo)
+                and 0 <= riesgo <= 100
+            ):
+
+                raise ValueError(
+                    f"Riesgo base inválido "
+                    f"para la zona {id_zona}."
+                )
+
+            # Mantener el formato anterior:
+            # centro = [longitud, latitud]
+            # Agregamos los identificadores reales para relacionar los módulos del sistema.
+            colonias.append({
+
+                "id_zona": id_zona,
+
+                "id_municipio":
+                    registro["id_municipio"],
+
+                "municipio":
+                    registro["municipio"],
+
+                "nombre_colonia": nombre,
+
+                "centro": [
+                    longitud,
+                    latitud,
+                ],
+
+                "riesgo": riesgo,
+
+                "fuente_datos": "PostgreSQL",
+
+                "riesgo_verificado": False,
+
+            })
+
+        # Regresar las colonias almacenadas.
+        return colonias
 
 
 def obtener_color_y_radio_por_riesgo(riesgo: int):
@@ -130,6 +257,15 @@ def listar_zonas_riesgo():
             )
 
         zonas.append({
+
+            # Identificadores reales de PostgreSQL.
+            "id_zona": colonia["id_zona"],
+            "id_municipio":
+                colonia["id_municipio"],
+            "municipio":
+                colonia["municipio"],
+
+            # Conservar los campos existentes.
             "zona": nombre,
             "nombre": nombre,
             "latitud": latitud,
@@ -138,7 +274,15 @@ def listar_zonas_riesgo():
             "nivel": estilo["nivel"],
             "color": estilo["color"],
             "radio": estilo["radio"],
+
+            # Mantener compatibilidad con la API.
             "escape_sugerido": escape_sugerido,
+
+            # Información sobre la procedencia.
+            "fuente_datos": colonia["fuente_datos"],
+            "riesgo_verificado":
+                colonia["riesgo_verificado"],
+
         })
 
     return zonas
