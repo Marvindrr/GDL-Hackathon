@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from io import BytesIO
 from xml.sax.saxutils import escape
 from flask import Blueprint, current_app, jsonify, request, send_file
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 from app.infrastructure.db.session import SessionLocal
 from app.infrastructure.db.models import InformeOperativo
@@ -11,6 +11,12 @@ from app.services.revision_informes_service import ESTADOS, TRANSICIONES, autori
 from app.services.estadisticas_service import resumen
 from app.infrastructure.db.models.informe_models import (
     ProgramacionInforme,
+)
+
+from app.services.informes_historicos_service import (
+    TIPO_HISTORICO,
+    crear_informe_historico,
+    generar_pdf_historico,
 )
 
 from app.services.programacion_informes_service import (
@@ -295,36 +301,292 @@ def revisar(id):
         return jsonify(serializar(r))
 
 
-@bp.get('/reportes/<int:id>/pdf')
+@bp.get("/reportes/<int:id>/pdf")
 def pdf(id):
+    """
+    Genera un PDF operativo o histórico dependiendo
+    del tipo de informe almacenado.
+    """
+
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-    from reportlab.lib import colors
-    with SessionLocal() as db:
-        r = db.get(InformeOperativo, id)
-        if r is None:
-            return jsonify(error='Informe no encontrado.'), 404
-        d = r.contenido
-        buf = BytesIO()
-        styles = getSampleStyleSheet()
-        story = [Paragraph('SIMPD | Informe operativo', styles['Title']), Paragraph(escape(r.tipo), styles['Heading2']), Paragraph(f'Periodo: {d["desde"]} a {d["hasta"]} | ID: {id}', styles['Normal']), Spacer(1, 12)]
-        story += [Paragraph(f'Eventos registrados: {d["total"]} | Cerrados/resueltos: {d["resueltos"]}', styles['Normal']), Paragraph('Tiempo medio de atención de alertas: ' + (str(d['respuesta_min'])+' min' if d['respuesta_min'] is not None else 'Sin datos'), styles['Normal']), Paragraph('Eventos registrados no equivalen a delitos confirmados. Informe sin firma digital.', styles['Normal']), Spacer(1, 12)]
-        if r.tipo == 'Resumen ejecutivo':
-            story.append(Paragraph('Riesgo base medio de zonas: ' + (str(d['riesgo_base_promedio']) + ' /100' if d['riesgo_base_promedio'] is not None else 'Sin datos'), styles['Normal']))
-            story.append(Paragraph('Distribución de severidad: ' + escape(', '.join(f"{x['name']}: {x['value']}" for x in d['riskData']) or 'Sin eventos'), styles['Normal']))
-            story.append(Paragraph('Eventos por fecha de registro', styles['Heading2']))
-            rows = [['Fecha', 'Registrados', 'Cerrados/resueltos']] + [[x['day'], x['registrados'], x['resueltos']] for x in d['incidentData']]
-        else:
-            story.append(Paragraph('Zonas con más eventos registrados', styles['Heading2']))
-            rows = [['Zona', 'Eventos']] + [[Paragraph(escape(x['name']), styles['Normal']), x['value']] for x in d['zones']]
-        table = Table(rows, repeatRows=1, hAlign='LEFT', colWidths=[300, 100] if r.tipo != 'Resumen ejecutivo' else [140, 120, 140])
-        table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#e2e8f0')), ('GRID',(0,0),(-1,-1),0.25,colors.grey), ('VALIGN',(0,0),(-1,-1),'TOP')]))
-        story.append(table)
-        SimpleDocTemplate(buf, pagesize=letter).build(story)
-        buf.seek(0)
-        return send_file(buf, mimetype='application/pdf', as_attachment=True, download_name=f'SIMPD-{id}.pdf')
 
+    from reportlab.platypus import (
+        SimpleDocTemplate,
+        Paragraph,
+        Spacer,
+        Table,
+        TableStyle,
+    )
+
+    from reportlab.lib import colors
+
+    with SessionLocal() as db:
+
+        r = db.get(InformeOperativo, id)
+
+        if r is None:
+
+            return jsonify(
+                error="Informe no encontrado."
+            ), 404
+
+        # NUEVO: GENERACIÓN DE INFORMES HISTÓRICOS
+        if r.tipo == TIPO_HISTORICO:
+
+            buf = generar_pdf_historico(r)
+
+            return send_file(
+
+                buf,
+
+                mimetype="application/pdf",
+
+                as_attachment=True,
+
+                download_name=f"SIMPD-Historico-{id}.pdf",
+
+            )
+
+        # INFORMES OPERATIVOS EXISTENTES
+        d = r.contenido
+
+        buf = BytesIO()
+
+        styles = getSampleStyleSheet()
+
+        story = [
+
+            Paragraph(
+                "SIMPD | Informe operativo",
+                styles["Title"],
+            ),
+
+            Paragraph(
+                escape(r.tipo),
+                styles["Heading2"],
+            ),
+
+            Paragraph(
+                f'Periodo: {d["desde"]} a {d["hasta"]} '
+                f"| ID: {id}",
+                styles["Normal"],
+            ),
+
+            Spacer(1, 12),
+
+        ]
+
+        story += [
+
+            Paragraph(
+                f'Eventos registrados: {d["total"]} | '
+                f'Cerrados/resueltos: {d["resueltos"]}',
+                styles["Normal"],
+            ),
+
+            Paragraph(
+                "Tiempo medio de atención de alertas: "
+
+                + (
+                    str(d["respuesta_min"]) + " min"
+
+                    if d["respuesta_min"] is not None
+
+                    else "Sin datos"
+                ),
+
+                styles["Normal"],
+            ),
+
+            Paragraph(
+                "Eventos registrados no equivalen a delitos "
+                "confirmados. Informe sin firma digital.",
+                styles["Normal"],
+            ),
+
+            Spacer(1, 12),
+
+        ]
+
+        # RESUMEN EJECUTIVO
+        if r.tipo == "Resumen ejecutivo":
+
+            story.append(
+
+                Paragraph(
+
+                    "Riesgo base medio de zonas: "
+
+                    + (
+                        str(d["riesgo_base_promedio"])
+                        + " /100"
+
+                        if d["riesgo_base_promedio"]
+                        is not None
+
+                        else "Sin datos"
+                    ),
+
+                    styles["Normal"],
+
+                )
+
+            )
+
+            story.append(
+
+                Paragraph(
+
+                    "Distribución de severidad: "
+
+                    + escape(
+
+                        ", ".join(
+
+                            f"{x['name']}: {x['value']}"
+
+                            for x in d["riskData"]
+
+                        ) or "Sin eventos"
+
+                    ),
+
+                    styles["Normal"],
+
+                )
+
+            )
+
+            story.append(
+
+                Paragraph(
+                    "Eventos por fecha de registro",
+                    styles["Heading2"],
+                )
+
+            )
+
+            rows = [
+
+                [
+                    "Fecha",
+                    "Registrados",
+                    "Cerrados/resueltos",
+                ]
+
+            ] + [
+
+                [
+                    x["day"],
+                    x["registrados"],
+                    x["resueltos"],
+                ]
+
+                for x in d["incidentData"]
+
+            ]
+
+        # EVENTOS POR ZONA
+        else:
+
+            story.append(
+
+                Paragraph(
+                    "Zonas con más eventos registrados",
+                    styles["Heading2"],
+                )
+
+            )
+
+            rows = [
+
+                ["Zona", "Eventos"]
+
+            ] + [
+
+                [
+                    Paragraph(
+                        escape(x["name"]),
+                        styles["Normal"],
+                    ),
+
+                    x["value"],
+                ]
+
+                for x in d["zones"]
+
+            ]
+
+        # TABLA OPERATIVA
+        table = Table(
+
+            rows,
+
+            repeatRows=1,
+
+            hAlign="LEFT",
+
+            colWidths=(
+                [300, 100]
+
+                if r.tipo != "Resumen ejecutivo"
+
+                else [140, 120, 140]
+            ),
+
+        )
+
+        table.setStyle(
+
+            TableStyle([
+
+                (
+                    "BACKGROUND",
+                    (0, 0), (-1, 0),
+                    colors.HexColor("#e2e8f0"),
+                ),
+
+                (
+                    "GRID",
+                    (0, 0), (-1, -1),
+                    0.25,
+                    colors.grey,
+                ),
+
+                (
+                    "VALIGN",
+                    (0, 0), (-1, -1),
+                    "TOP",
+                ),
+
+            ])
+
+        )
+
+        story.append(table)
+
+        SimpleDocTemplate(
+
+            buf,
+
+            pagesize=letter,
+
+        ).build(story)
+
+        buf.seek(0)
+
+        return send_file(
+
+            buf,
+
+            mimetype="application/pdf",
+
+            as_attachment=True,
+
+            download_name=f"SIMPD-{id}.pdf",
+
+        )
 @bp.get("/reportes/programaciones")
 def listar_programaciones():
     """
@@ -451,3 +713,45 @@ def actualizar_programacion(id):
         return jsonify(
             serializar_programacion(programacion)
         )   
+
+@bp.post("/reportes/historicos")
+def generar_reporte_historico():
+    """
+    Genera un informe histórico del SESNSP.
+
+    Ejemplo de solicitud:
+
+    {
+        "anio": 2025,
+        "municipio": "14039",
+        "tipo_delito": "Robo"
+    }
+    """
+
+    data = request.get_json(silent=True)
+
+    with SessionLocal() as db:
+
+        # Mantener una visión consistente de los datos durante todas las consultas del informe.
+        db.execute(
+            text(
+                "SET TRANSACTION ISOLATION LEVEL "
+                "REPEATABLE READ"
+            )
+        )
+
+        # Generar y almacenar la instantánea.
+        informe = crear_informe_historico(
+            db,
+            data,
+        )
+
+        # Confirmar el almacenamiento.
+        db.commit()
+
+        db.refresh(informe)
+
+        # Reutilizar el serializador existente.
+        return jsonify(
+            serializar(informe)
+        ), 201
