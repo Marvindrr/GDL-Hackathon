@@ -71,6 +71,40 @@ services:
     depends_on:
       - postgres_postgis
     restart: unless-stopped
+  
+    # Servicio independiente de generación automática.
+  reportes_worker:
+
+    # Reutiliza la imagen existente del backend.
+    # Evita descargar nuevamente PyTorch y CUDA.
+    image: gdl-hackathon-backend_api
+
+    pull_policy: never
+
+    container_name: segury_reportes_worker
+
+    # Ejecutar únicamente el programador de reportes.
+    command:
+      - python
+      - -m
+      - app.services.reportes_worker
+
+    working_dir: /app
+
+    # Reutilizar la configuración de PostgreSQL.
+    env_file:
+      - .env
+
+    environment:
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      - ./apps/backend_api:/app
+
+    depends_on:
+      - postgres_postgis
+
+    restart: unless-stopped
 
 volumes:
   postgres_postgis_data:

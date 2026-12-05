@@ -12,6 +12,10 @@ from app.api.routes.camaras_rutas import camaras_bp
 from pathlib import Path
 from flask import send_from_directory
 from app.api.routes.mapa_rutas import mapa_bp
+# Endpoints de estadísticas históricas del SESNSP.
+from app.api.routes.estadisticas_historicas_routes import (
+    estadisticas_historicas_bp,
+)
 
 BASE_DIR = Path(os.getenv("PROJECT_ROOT", "/workspace"))
 FRONTEND_DIR = Path(os.getenv("FRONTEND_LEGACY_DIR", "/workspace/apps/frontend_legacy"))
@@ -30,8 +34,15 @@ REACT_BUILD_DIR = Path(__file__).resolve().parents[2] / "frontend_web" / "static
 def nuevo_frontend(path=""):
     return send_from_directory(REACT_BUILD_DIR, "index.html")
 
+from app.api.routes.estadisticas_reportes_routes import bp as estadisticas_reportes_bp
+app.register_blueprint(estadisticas_reportes_bp)
+
+# Registrar las nuevas consultas históricas.
+app.register_blueprint(estadisticas_historicas_bp)
+
 app.register_blueprint(camaras_bp)
 app.register_blueprint(mapa_bp)
+
 
 app.config["SECRET_KEY"] = "mysecret"
 app.register_blueprint(gdl_turismo_bp)

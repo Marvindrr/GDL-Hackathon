@@ -5,3 +5,4 @@ venv
 .env
 .git
 alembic/__pycache__
+.simpd-review-key

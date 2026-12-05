@@ -3,7 +3,8 @@ import unicodedata
 from difflib import get_close_matches
 from pathlib import Path
 import os
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, current_app
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.mapa_service import (
     listar_zonas_riesgo,
@@ -13,6 +14,28 @@ from app.services.route_geo_utils import distancia_haversine
 
 
 mapa_bp = Blueprint("mapa", __name__, url_prefix="/api/mapa")
+
+@mapa_bp.errorhandler(SQLAlchemyError)
+def manejar_error_base_datos(error):
+    """
+    Controla errores de PostgreSQL relacionados
+    con las consultas del módulo de mapa.
+    """
+
+    # Registrar los detalles en el backend.
+    current_app.logger.exception(
+        "Error de base de datos en el módulo de mapa"
+    )
+
+    # No devolver detalles internos de la conexión ni credenciales al navegador.
+    return jsonify({
+
+        "error": (
+            "No fue posible consultar "
+            "la información del mapa."
+        )
+
+    }), 503
 
 
 def get_project_root():
@@ -43,24 +66,70 @@ def crear_id(texto):
 
 def listar_zonas():
     """
-    Adapta la respuesta del nuevo mapa_service al formato que ya usaba el frontend.
+    Adapta las colonias consultadas desde PostgreSQL
+    al formato utilizado por el frontend React.
     """
+
+    # Obtener las zonas desde nuestro servicio.
     zonas_service = listar_zonas_riesgo()
+
     zonas = []
 
     for zona in zonas_service:
-        nombre = zona.get("zona") or zona.get("nombre")
+
+        nombre = (
+            zona.get("zona")
+            or zona.get("nombre")
+        )
 
         zonas.append({
-            "id": crear_id(nombre),
+
+            # Conservar el tipo string que espera actualmente el frontend.
+            "id": str(zona["id_zona"]),
+
+            # Identificador numérico de PostgreSQL.
+            "id_zona": zona["id_zona"],
+
+            # Información del municipio.
+            "id_municipio":
+                zona["id_municipio"],
+
+            "municipio":
+                zona["municipio"],
+
+            # Información geográfica.
             "nombre": nombre,
-            "latitud": float(zona["latitud"]),
-            "longitud": float(zona["longitud"]),
-            "riesgo": int(zona["riesgo"]),
-            "nivel_riesgo": zona.get("nivel") or zona.get("nivel_riesgo"),
+
+            "latitud": float(
+                zona["latitud"]
+            ),
+
+            "longitud": float(
+                zona["longitud"]
+            ),
+
+            # Indicador base y representación visual.
+            "riesgo": int(
+                zona["riesgo"]
+            ),
+
+            "nivel_riesgo": (
+                zona.get("nivel")
+                or zona.get("nivel_riesgo")
+            ),
+
             "color": zona["color"],
             "radio": zona["radio"],
-            "escape_sugerido": zona.get("escape_sugerido"),
+            # Campo del contrato anterior.
+            "escape_sugerido":
+                zona.get("escape_sugerido"),
+
+            # Identificar procedencia y limitaciones.
+            "fuente_datos":
+                zona["fuente_datos"],
+            "riesgo_verificado":
+                zona["riesgo_verificado"],
+
         })
 
     return zonas

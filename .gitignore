@@ -21,3 +21,12 @@ ia/*.html
 # OS
 .DS_Store
 Thumbs.db
+/apps/backend_api/.simpd-review-key
+
+# Datasets históricos originales del SESNSP.
+data/historicos/raw/**/*.csv
+data/historicos/raw/**/*.xlsx
+data/historicos/raw/**/*.zip
+
+# Archivos generados por el proceso ETL.
+data/historicos/processed/
